@@ -7,9 +7,12 @@ use App\Models\Tenant;
 use App\Models\TenantUsage;
 
 /**
- * Feature flags and quota accounting. Works with or without a tenant:
- * a single-tenant install treats every flag as enabled unless the plan
- * explicitly disables it.
+ * Feature flags and quota accounting.
+ *
+ * A central single-tenant installation has no commercial tenant context and
+ * keeps its platform features available. Once a tenant context exists, plan
+ * entitlements are explicit and fail closed: a missing plan or feature row is
+ * not permission to use a paid feature.
  */
 class FeatureFlag
 {
@@ -17,27 +20,27 @@ class FeatureFlag
     {
         $tenant = $tenant ?: tenant();
 
-        try {
-            $query = PlanFeature::where('key', $key);
-
-            if ($tenant instanceof Tenant && $tenant->plan_id) {
-                $feature = $query->where('plan_id', $tenant->plan_id)->first();
-                if ($feature) {
-                    return (bool) $feature->is_enabled;
-                }
-            }
-
-            // Nothing configured for this plan.
-            //
-            // Default is ON. A feature is only off when some plan explicitly
-            // records is_enabled = false, or this plan does. Treating "no
-            // configuration" as "disabled" would lock a fresh single-tenant
-            // install out of its own page builder.
-            return ! PlanFeature::where('key', $key)->where('is_enabled', false)->exists();
-        } catch (\Throwable $e) {
-            // Table missing during install: allow everything rather than
-            // locking the operator out of their own site.
+        // Platform/core operation outside a tenant context.
+        if (! $tenant instanceof Tenant) {
             return true;
+        }
+
+        // A tenant without an assigned plan has no paid feature grants.
+        if (! $tenant->plan_id) {
+            return false;
+        }
+
+        try {
+            $feature = PlanFeature::where('key', $key)
+                ->where('plan_id', $tenant->plan_id)
+                ->first();
+
+            return $feature ? (bool) $feature->is_enabled : false;
+        } catch (\Throwable $e) {
+            // Missing/unavailable entitlement storage must never grant access.
+            report($e);
+
+            return false;
         }
     }
 
@@ -49,6 +52,7 @@ class FeatureFlag
             if (! $tenant instanceof Tenant || ! $tenant->plan_id) {
                 return null;
             }
+
             $limits = PlanFeature::where('key', $key)
                 ->where('plan_id', $tenant->plan_id)
                 ->value('limits');
@@ -57,11 +61,15 @@ class FeatureFlag
                 return null;
             }
 
-            $v = $limits['limit'] ?? $limits['max'] ?? null;
+            $value = $limits['limit'] ?? $limits['max'] ?? null;
 
-            return $v === null ? null : (int) $v;
+            return $value === null ? null : (int) $value;
         } catch (\Throwable $e) {
-            return null;
+            report($e);
+
+            // A tenant with a plan must not receive an unlimited quota because
+            // the entitlement store is unavailable.
+            return $tenant instanceof Tenant ? 0 : null;
         }
     }
 
@@ -91,15 +99,16 @@ class FeatureFlag
                 ->where('period', now()->format('Y-m'))
                 ->value('used');
         } catch (\Throwable $e) {
+            report($e);
+
             return 0;
         }
     }
 
-    /** True when the metric has hit its plan limit. */
     public static function exhausted(string $metric, $tenant = null): bool
     {
         $limit = self::limit($metric, $tenant);
 
-        return $limit !== null && $limit > 0 && self::used($metric, $tenant) >= $limit;
+        return $limit !== null && self::used($metric, $tenant) >= $limit;
     }
 }
