@@ -34,6 +34,18 @@ jobs:
           coverage: none
           extensions: mbstring, pdo_sqlite, sqlite3, bcmath, curl, dom, fileinfo, gd, intl, openssl, tokenizer, xml, zip
 
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Build frontend assets
+        run: npm run build
+
       - name: Validate Composer manifest
         run: composer validate --strict
 
@@ -43,6 +55,7 @@ jobs:
       - name: Run Blade lint, route lint and feature/unit tests
         env:
           APP_ENV: testing
+          APP_KEY: "base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
           DB_CONNECTION: sqlite
           DB_DATABASE: ":memory:"
           CACHE_STORE: array
