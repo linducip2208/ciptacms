@@ -8,7 +8,10 @@ class TenantService
 {
     public function resolve(?string $host = null): ?Tenant
     {
-        $host = strtolower($host ?: request()->getHost());
+        // A long-lived worker must never reuse the previous request's tenant.
+        app()->forgetInstance('tenant');
+
+        $host = strtolower(rtrim($host ?: request()->getHost(), '.'));
 
         try {
             $tenant = $this->queryForHost($host)->first();
@@ -25,23 +28,15 @@ class TenantService
     }
 
     /**
-     * Host → tenant lookup.
-     *
-     * The status filter wraps the whole disjunction. Without the grouping,
-     * `where(domain)->orWhere(subdomain)->where(status)` compiles to
-     * `domain = ? OR (subdomain = ? AND status = 'active')`, which lets a
-     * suspended tenant resolve as long as it matched on domain.
-     *
-     * Subdomain matching is only attempted for hosts that are genuinely
-     * subdomains of a configured base domain — otherwise the first label of
-     * any host (`acme` from `acme.co.uk`) would match an unrelated tenant.
+     * Resolve only an exact custom domain or a subdomain of the configured
+     * platform base domain. The active-state predicate applies to both paths.
      */
     protected function queryForHost(string $host)
     {
         $exact = Tenant::where('domain', $host);
+        $base = trim((string) config('tenancy.base_domain'), '.');
 
-        $base = config('tenancy.base_domain');
-        if (! $base) {
+        if ($base === '') {
             return $exact->where('status', 'active');
         }
 
@@ -53,6 +48,11 @@ class TenantService
         }
 
         $label = substr($host, 0, -strlen($suffix));
+
+        // Do not accept nested or empty subdomain labels.
+        if ($label === '' || str_contains($label, '.')) {
+            return $exact->where('status', 'active');
+        }
 
         return Tenant::where(function ($q) use ($host, $label) {
             $q->where('domain', $host)->orWhere('subdomain', $label);
