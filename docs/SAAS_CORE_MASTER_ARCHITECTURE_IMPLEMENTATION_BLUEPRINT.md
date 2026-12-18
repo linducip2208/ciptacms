@@ -57,24 +57,23 @@ Initial repository metadata and README/documentation were inspected on 2026-12-1
 | LaundryPro | Laravel 12, MySQL 8.4, multi-tenant, Sanctum, tenant isolation/RBAC hardening claimed in README | Cross-version API integration; do not force Laravel upgrade as prerequisite |
 | Pharma POS | Laravel 13, MySQL 8, pharmacy batch/lot FEFO, prescriptions, compounding, pharmacy reports and API v1 | Preserve pharmacy controls, batch traceability and prescription workflows |
 
-### 2.1 Known CiptaCMS SaaS gaps from its own SAAS.md / ARCHITECTURE.md
+### 2.1 Current-source findings and audit leads
 
-These are audit leads, not assumptions that code has already been fixed:
+The repository's `SAAS.md` and `ARCHITECTURE.md` contain some stale descriptions. Source files and existing tests were also inspected; implementation status must follow current code, not documentation alone.
 
-1. Tenant resolver query has ungrouped `orWhere` and may resolve suspended tenants.
-2. Tenant resolution compares the first hostname label to subdomain without a trusted suffix/host policy.
-3. Many CMS/core models do not apply tenant scoping; multi-tenant CMS content isolation is incomplete.
-4. `LINDU_TENANT_MODE` is documented but does not currently branch runtime behaviour.
-5. Feature flag fallback can allow a feature because it exists on any plan; fail-open behaviour is unsuitable for paid entitlements.
-6. Two quota implementations exist; one canonical usage/quota mechanism must be selected.
-7. Subscription table/list exists but create, renew, cancel, proration and dunning lifecycle is incomplete.
-8. Payment gateway interface/adapters exist, but checkout/callback/reconciliation/subscription linkage is incomplete.
-9. Xendit callback signature handling is documented as unsafe and must be fixed before live use.
-10. Inbound webhook signature verification is documented as missing.
-11. License activation against a genuine production license server has not been demonstrated.
-12. Existing module folders for ERP/POS are stubs; they are not proof that those POS workflows are implemented in CiptaCMS.
+1. `TenantService::queryForHost()` currently groups domain/subdomain matching and applies the active status predicate to the whole group. It also restricts subdomain matching to `config('tenancy.base_domain')`. Existing `SecurityHardeningTest` covers suspended tenants and unrelated hosts.
+2. `ResolveTenant` currently resolves on every web/API request regardless of `LINDU_TENANT_MODE`, swallows exceptions, and does not clear a prior tenant binding. A stale context is dangerous under long-lived workers and the central SAAS CORE must default to single control-plane mode.
+3. `TenantIsolationTest` is only a basic record-count test; it does not prove every tenant-owned model, query, export, job and API is isolated. Many CMS/core models need a full scope inventory.
+4. `FeatureFlag::enabled()` currently falls back to features configured on any plan and returns true if entitlement storage is unavailable. Tenant paid entitlements must fail closed.
+5. Two quota implementations exist: `FeatureFlag/TenantUsage` and `TenantService::checkQuota()`. Consolidate them after call-site inventory.
+6. Subscription table/list exists but create, renew, cancel, proration, dunning and provider reconciliation lifecycle remains incomplete.
+7. Payment gateway interface/adapters exist, but checkout/callback/reconciliation/subscription linkage must be verified against routes and provider-specific signature contracts before live use.
+8. The source for inbound webhooks now verifies HMAC signatures and fails closed when a secret is missing; `SecurityHardeningTest` covers unsigned, wrong, valid and stale signatures. The older `SAAS.md` description is stale.
+9. Xendit callback verification and all other provider signature/amount/currency/reference checks still require a provider-by-provider source audit before production activation.
+10. License activation against a genuine production license server has not been demonstrated.
+11. Existing module folders for ERP/POS are stubs; they are not proof that those POS workflows are implemented in CiptaCMS.
 
-Never report any of these as passed until code changes and tests prove it.
+The current branch adds an initial hardening slice: single/multi mode handling, clearing stale tenant context, and fail-closed tenant feature entitlements, with regression tests. These changes are not marked PASS until CI executes them successfully.
 
 ## 3. Architecture style
 
