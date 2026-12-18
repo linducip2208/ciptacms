@@ -67,9 +67,13 @@ class FeatureFlag
         } catch (\Throwable $e) {
             report($e);
 
-            // A tenant with a plan must not receive an unlimited quota because
-            // the entitlement store is unavailable.
-            return $tenant instanceof Tenant ? 0 : null;
+            // Do not silently interpret an unavailable entitlement store as
+            // an unlimited quota for a tenant. The caller must fail the action.
+            if ($tenant instanceof Tenant) {
+                throw new \\RuntimeException('Unable to verify tenant quota.', 0, $e);
+            }
+
+            return null;
         }
     }
 
