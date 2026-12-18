@@ -70,7 +70,7 @@ class FeatureFlag
             // Do not silently interpret an unavailable entitlement store as
             // an unlimited quota for a tenant. The caller must fail the action.
             if ($tenant instanceof Tenant) {
-                throw new \\RuntimeException('Unable to verify tenant quota.', 0, $e);
+                throw new \RuntimeException('Unable to verify tenant quota.', 0, $e);
             }
 
             return null;
